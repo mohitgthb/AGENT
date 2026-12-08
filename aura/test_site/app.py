@@ -33,3 +33,8 @@ PRODUCTS = [
 @app.get("/")
 async def home():
     return FileResponse(BASE_DIR / "templates" / "index.html")
+
+
+@app.get("/api/products")
+async def get_products():
+    return {"products": PRODUCTS}

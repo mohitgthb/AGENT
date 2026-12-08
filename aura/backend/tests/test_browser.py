@@ -9,7 +9,7 @@ def test_aura_can_control_synthetic_website():
         page = browser.new_page()
         page.goto(BASE_URL)
 
-        assert page.title() == "AURA Synthetic store"
+        assert page.title() == "AURA Synthetic Store"
 
         page.get_by_role(
             "heading",
