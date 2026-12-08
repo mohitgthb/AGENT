@@ -1,0 +1,149 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AURA Synthetic Store</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f4f4f4;
+        }
+
+        .product {
+            background: white;
+            padding: 20px;
+            margin: 15px 0;
+            border-radius: 8px;
+            border: 1px solid #ddd;
+        }
+
+        button {
+            padding: 10px 16px;
+            cursor: pointer;
+        }
+
+        input {
+            padding: 10px;
+            width: 250px;
+        }
+
+        .available {
+            color: green;
+        }
+
+        .unavailable {
+            color: red;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>AURA Synthetic Store</h1>
+
+    <p>Controlled browser automation testing environment.</p>
+
+    <label for="search">Search products:</label>
+    <input id="search" type="text" placeholder="Search laptop">
+
+    <button id="search-button">Search</button>
+
+    <div id="products">
+        Loading products...
+    </div>
+
+    <h2>Comparison List</h2>
+
+    <ul id="comparison-list">
+        <li>No products selected</li>
+    </ul>
+
+    <script>
+        let products = [];
+
+        async function loadProducts() {
+            const response = await fetch("/api/products");
+            const data = await response.json();
+
+            products = data.products;
+            renderProducts(products);
+        }
+
+        function renderProducts(items) {
+            const container = document.getElementById("products");
+
+            container.innerHTML = "";
+
+            items.forEach(product => {
+                const card = document.createElement("div");
+
+                card.className = "product";
+
+                const availability = product.available
+                    ? "Available"
+                    : "Out of Stock";
+
+                card.innerHTML = `
+                    <h3>${product.name}</h3>
+
+                    <p>Price: ₹${product.price}</p>
+
+                    <p class="${product.available ? 'available' : 'unavailable'}">
+                        ${availability}
+                    </p>
+
+                    <button
+                        data-testid="compare-${product.id}"
+                        ${!product.available ? "disabled" : ""}
+                    >
+                        Add to Comparison
+                    </button>
+                `;
+
+                card.querySelector("button").addEventListener(
+                    "click",
+                    () => addToComparison(product)
+                );
+
+                container.appendChild(card);
+            });
+        }
+
+        function addToComparison(product) {
+            const list = document.getElementById("comparison-list");
+
+            if (list.textContent.includes("No products selected")) {
+                list.innerHTML = "";
+            }
+
+            const item = document.createElement("li");
+
+            item.textContent = `${product.name} - ₹${product.price}`;
+
+            list.appendChild(item);
+        }
+
+        document.getElementById("search-button")
+            .addEventListener("click", () => {
+                const query = document
+                    .getElementById("search")
+                    .value.toLowerCase();
+
+                const filtered = products.filter(product =>
+                    product.name.toLowerCase().includes(query)
+                );
+
+                renderProducts(filtered);
+            });
+
+        loadProducts();
+    </script>
+
+</body>
+</html>
