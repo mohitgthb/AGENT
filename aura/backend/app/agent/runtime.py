@@ -1,83 +1,74 @@
-
 import asyncio
-
+import logging
 from datetime import datetime, timezone
 
-from backend.app.agent.schemas import (
-    TaskRequest,
-    ActionRecord,
-    TaskRunResult,
-)
-
+from backend.app.config import get_settings
+from backend.app.agent.schemas import TaskRequest, ActionRecord, TaskRunResult
 from backend.app.agent.planner import DeterministicPlanner
+from backend.app.agent.llm_planner import LLMPlanner
+from backend.app.agent.hybrid_planner import HybridPlanner
+from backend.app.llm.factory import create_provider
 from backend.app.agent.executor import AgentExecutor
 from backend.app.agent.verifier import AgentVerifier
-
 from backend.app.browser.controller import BrowserController
 
+logger = logging.getLogger(__name__)
+
+class _UnavailableLLMPlanner:
+    async def propose(self, task, action_index, observation):
+        raise RuntimeError("Configured LLM provider is unavailable.")
 
 class AgentRuntime:
-    """
-    Coordinates planning, execution and verification.
-    """
+    """Coordinates planning, execution and verification; the model never executes tools."""
 
-    def __init__(self):
-
-        self.planner = DeterministicPlanner()
+    def __init__(self, planner=None):
         self.executor = AgentExecutor()
         self.verifier = AgentVerifier()
+        if planner is not None:
+            self.planner = planner
+        else:
+            settings = get_settings()
+            llm_planner = None
+            try:
+                llm_planner = LLMPlanner(create_provider(settings))
+            except Exception as exc:
+                logger.warning("LLM provider initialization failed. Error type: %s", type(exc).__name__)
+                if not settings.llm_fallback_enabled:
+                    llm_planner = _UnavailableLLMPlanner()
+            self.planner = HybridPlanner(
+                llm_planner=llm_planner,
+                deterministic_planner=DeterministicPlanner(),
+                fallback_enabled=settings.llm_fallback_enabled,
+            )
+
+    async def _propose(self, task, action_index, controller):
+        observation = await controller.observe()
+        return await self.planner.propose(task, action_index, observation)
 
     async def run(self, task: TaskRequest) -> TaskRunResult:
-
         started_at = datetime.now(timezone.utc)
-
         controller = BrowserController()
-
         trace = []
         seen_actions = set()
-
         status = "failed"
         summary = "Task did not complete."
-
         action_index = 0
-
         try:
-
             async with asyncio.timeout(task.timeout_seconds):
-
                 await controller.start()
-
                 await controller.navigate(task.start_url)
-
                 while action_index < task.max_actions:
-
-                    # 1. Ask planner for the next action.
-                    decision = self.planner.propose(
-                        task,
-                        action_index,
-                    )
-
-                    # No more planned actions means the plan is complete.
+                    decision = await self._propose(task, action_index, controller)
                     if decision is None:
-
                         status = "completed"
                         summary = "All planned actions were completed and verified."
                         break
-
-                    # 2. Detect repeated actions.
-                    action_signature = (
-                        decision.action.model_dump_json()
-                    )
-
+                    action_signature = decision.action.model_dump_json()
                     if action_signature in seen_actions:
-
                         status = "stopped"
                         summary = "Repeated action detected. Execution stopped."
                         break
-
                     seen_actions.add(action_signature)
-
-                    # 3. Start an audit record.
                     record = ActionRecord(
                         task_id=task.task_id,
                         sequence=action_index + 1,
@@ -85,112 +76,57 @@ class AgentRuntime:
                         rationale=decision.rationale,
                         started_at=datetime.now(timezone.utc),
                     )
-
                     trace.append(record)
-
                     try:
-
-                        # 4. Execute the action.
-                        execution_result = await self.executor.execute(
-                            controller,
-                            decision,
-                        )
-
-                        record.success = bool(
-                            execution_result.get("success", True)
-                        )
-
+                        execution_result = await self.executor.execute(controller, decision)
+                        record.success = bool(execution_result.get("success", True))
                         record.result = str(execution_result)
-
                         if not record.success:
-
                             status = "failed"
                             summary = "Browser action execution failed."
                             break
-
-                        # 5. Independently verify the result.
                         verification = await self.verifier.verify(
-                            controller.get_page(),
-                            decision.expected_postcondition,
+                            controller.get_page(), decision.expected_postcondition
                         )
-
-                        record.verification_passed = (
-                            verification.passed
-                        )
-
-                        record.completed_at = datetime.now(
-                            timezone.utc
-                        )
-
+                        record.verification_passed = verification.passed
+                        record.completed_at = datetime.now(timezone.utc)
                         if not verification.passed:
-
                             status = "failed"
-
-                            summary = (
-                                "Action executed, but verification failed: "
-                                + verification.details
-                            )
-
+                            summary = "Action executed, but verification failed: " + verification.details
                             break
-
                     except Exception as error:
-
+                        logger.exception("Agent action or verification failed")
                         record.success = False
                         record.verification_passed = False
-                        record.result = str(error)
-
-                        record.completed_at = datetime.now(
-                            timezone.utc
-                        )
-
+                        record.result = f"{type(error).__name__}: {error}"
+                        record.completed_at = datetime.now(timezone.utc)
                         status = "failed"
-                        summary = f"Action failed: {error}"
-
+                        summary = f"Action failed: {type(error).__name__}"
                         break
-
                     action_index += 1
-
                 else:
-
-                    # Determine whether the plan actually finished
-                    # or whether the action budget was exhausted.
-                    next_decision = self.planner.propose(
-                        task,
-                        action_index,
-                    )
-
+                    next_decision = await self._propose(task, action_index, controller)
                     if next_decision is None:
-
                         status = "completed"
                         summary = "All planned actions were completed and verified."
-
                     else:
-
                         status = "stopped"
                         summary = "Maximum action limit reached."
-
         except TimeoutError:
-
             status = "stopped"
             summary = "Task execution timed out."
-
         except Exception as error:
-
+            logger.exception("Agent runtime failed")
             status = "failed"
-            summary = f"Runtime error: {error}"
-
+            summary = f"Runtime error: {type(error).__name__}"
         finally:
-
             await controller.close()
-
-        completed_at = datetime.now(timezone.utc)
-
         return TaskRunResult(
             task_id=task.task_id,
             status=status,
             action_count=len(trace),
             summary=summary,
             started_at=started_at,
-            completed_at=completed_at,
+            completed_at=datetime.now(timezone.utc),
             trace=trace,
         )

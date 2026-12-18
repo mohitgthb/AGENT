@@ -3,12 +3,13 @@ import pytest
 
 from backend.app.agent.runtime import AgentRuntime
 from backend.app.agent.schemas import TaskRequest
+from backend.app.agent.hybrid_planner import HybridPlanner
 
 
 @pytest.mark.asyncio
 async def test_complete_agent_workflow():
 
-    runtime = AgentRuntime()
+    runtime = AgentRuntime(planner=HybridPlanner(llm_planner=None))
 
     task = TaskRequest(
         goal="Search for Laptop Beta and compare it.",
@@ -35,7 +36,7 @@ async def test_complete_agent_workflow():
 @pytest.mark.asyncio
 async def test_agent_rejects_unsupported_task():
 
-    runtime = AgentRuntime()
+    runtime = AgentRuntime(planner=HybridPlanner(llm_planner=None))
 
     task = TaskRequest(
         goal="Open a weather website.",

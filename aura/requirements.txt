@@ -5,4 +5,5 @@ playwright
 pytest
 httpx
 pydantic
+pydantic-settings
 pytest-asyncio
