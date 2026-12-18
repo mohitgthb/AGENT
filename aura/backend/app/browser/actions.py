@@ -18,7 +18,9 @@ class BrowserAction(BaseModel):
         "fill",
         "select",
         "scroll",
-        "wait"
+        "wait",
+        "scroll_y",
+        "timeout_ms"     
     ]
 
     target: Optional[TargetSpec] = None
