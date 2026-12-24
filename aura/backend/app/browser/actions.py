@@ -19,8 +19,7 @@ class BrowserAction(BaseModel):
         "select",
         "scroll",
         "wait",
-        "scroll_y",
-        "timeout_ms"     
+
     ]
 
     target: Optional[TargetSpec] = None
@@ -28,12 +27,22 @@ class BrowserAction(BaseModel):
     value: Optional[str] = None
 
     url: Optional[str] = None
+    scroll_y: int | None = Field(default=None, ge=-10000, le=10000)
+    timeout_ms: int | None = Field(default=None, ge=0, le=30000)
+
+    @model_validator(mode="after")
+    def validate_parameters(self):
+        required = {"navigate": "url", "scroll": "scroll_y", "wait": "timeout_ms"}
+        if getattr(self, required.get(self.type, "target")) is None:
+            raise ValueError("Missing required action parameter")
+        if self.type in ("fill", "select") and self.value is None:
+            raise ValueError("Missing input value")
+        return self
 
 
 
 from playwright.async_api import Page
 
-from .locator import resolve_locator
 
 
 async def execute_action(
@@ -72,6 +81,7 @@ async def execute_action(
     if action.target is None:
         raise ValueError("Action target is missing")
 
+    from .locator import resolve_locator
     locator = resolve_locator(
         page,
         action.target

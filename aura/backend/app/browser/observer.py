@@ -42,6 +42,7 @@ class BrowserObserver:
                 aria_label: el.getAttribute('aria-label'),
                 placeholder: el.getAttribute('placeholder'),
                 test_id: el.getAttribute('data-testid'),
+                value: el.tagName === "INPUT" && el.type === "text" ? el.value : null,
                 disabled: Boolean(el.disabled)
             }))
         """)

@@ -1,4 +1,6 @@
 
+import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import (
@@ -36,10 +38,13 @@ class BrowserController:
         if self.browser is not None:
             raise RuntimeError("Browser already started")
 
+        executable = os.getenv("AURA_CHROMIUM_PATH") or None
+        if executable and not Path(executable).is_file():
+            raise FileNotFoundError("AURA_CHROMIUM_PATH must point to a browser executable")
         self.playwright = await async_playwright().start()
 
         self.browser = await self.playwright.chromium.launch(
-            headless=True
+            executable_path=executable, headless=True
         )
 
         self.context = await self.browser.new_context()

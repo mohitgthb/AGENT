@@ -1,5 +1,8 @@
 import asyncio
 import logging
+import os
+from .memory import Pause
+from .protection import Protection
 from datetime import datetime, timezone
 
 from backend.app.config import get_settings
@@ -48,6 +51,7 @@ class AgentRuntime:
     async def run(self, task: TaskRequest) -> TaskRunResult:
         started_at = datetime.now(timezone.utc)
         controller = BrowserController()
+        protection = Protection(task) if os.getenv("AURA_DATABASE_URL") else None
         trace = []
         seen_actions = set()
         status = "failed"
@@ -55,8 +59,12 @@ class AgentRuntime:
         action_index = 0
         try:
             async with asyncio.timeout(task.timeout_seconds):
+                if protection:
+                    await protection.start()
                 await controller.start()
                 await controller.navigate(task.start_url)
+                if protection:
+                    await controller.get_page().locator(".product").first.wait_for(state="visible", timeout=5000)
                 while action_index < task.max_actions:
                     decision = await self._propose(task, action_index, controller)
                     if decision is None:
@@ -69,6 +77,8 @@ class AgentRuntime:
                         summary = "Repeated action detected. Execution stopped."
                         break
                     seen_actions.add(action_signature)
+                    if protection:
+                        await protection.reserve(controller, decision)
                     record = ActionRecord(
                         task_id=task.task_id,
                         sequence=action_index + 1,
@@ -94,6 +104,10 @@ class AgentRuntime:
                             status = "failed"
                             summary = "Action executed, but verification failed: " + verification.details
                             break
+                        if protection:
+                            await protection.checkpoint(controller, verification)
+                    except Pause:
+                        raise
                     except Exception as error:
                         logger.exception("Agent action or verification failed")
                         record.success = False
@@ -112,15 +126,25 @@ class AgentRuntime:
                     else:
                         status = "stopped"
                         summary = "Maximum action limit reached."
+        except Pause as error:
+            status = "stopped"
+            summary = str(error)
         except TimeoutError:
             status = "stopped"
             summary = "Task execution timed out."
         except Exception as error:
-            logger.exception("Agent runtime failed")
+            logger.error("Agent runtime failed (%s)", type(error).__name__)
             status = "failed"
             summary = f"Runtime error: {type(error).__name__}"
         finally:
             await controller.close()
+            if protection:
+                try:
+                    async with asyncio.timeout(10):
+                        await protection.finish(status, trace)
+                except Exception:
+                    status = "stopped"
+                    summary = "Memory finalization uncertain. Inspect history before retrying."
         return TaskRunResult(
             task_id=task.task_id,
             status=status,
